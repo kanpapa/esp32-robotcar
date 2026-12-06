@@ -1,5 +1,5 @@
 //-----------------------------------------------------
-// esp32_robotcar_esp32s3_sense.ino
+// esp32_robotcar_esp32s3_sense.ino  2026-12-06
 //
 // ロボットカー制御: XIAO ESP32C3/C6
 // AIセンサー：XIAO ESP32S3 Sense
@@ -34,8 +34,8 @@ SSCMA AI;
 
 const int BASE_SPEED = 250;
 const int TURN_SPEED = 100;
-const float CONF_THRESHOLD = 0.7;
-const int DEBOUNCE_COUNT = 2;
+const float CONF_THRESHOLD = 0.5;
+const int DEBOUNCE_COUNT = 1;
 
 int lastGesture = -1;
 int stableCount = 0;
@@ -46,23 +46,30 @@ int displayedGesture = -999; // 表示済みと違う値で初期化
 #define AI_TX_PIN D6
 HardwareSerial AISerial(1);
 
-void showDebug(const char* status, int gesture, float score) {
+void showDebug(const char* action, int gesture, float score) {
   display.clearDisplay();
-  display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
-  display.setCursor(0, 0);
-  display.println(status);
 
+  // 1行目: モーターの動作状態（大きめのフォントで見やすく表示）
+  display.setTextSize(2);
+  display.setCursor(0, 0);
+  display.println(action);
+
+  // 2〜3行目: ジェスチャー名と認識スコア
+  display.setTextSize(1);
+  display.setCursor(0, 24);
   display.print("Gesture: ");
   switch (gesture) {
-    case GESTURE_PAPER:   display.println("PAPER(stop)");  break;
-    case GESTURE_ROCK:    display.println("ROCK(right)");  break;
-    case GESTURE_SCISSOR: display.println("SCISSOR(fwd)"); break;
-    default:              display.println("none");         break;
+    case GESTURE_PAPER:   display.println("PAPER"); break;
+    case GESTURE_ROCK:    display.println("ROCK"); break;
+    case GESTURE_SCISSOR: display.println("SCISSOR"); break;
+    default:              display.println("NONE"); break;
   }
 
+  display.setCursor(0, 36);
   display.print("Score: ");
   display.println(score, 2);
+
   display.display();
 }
 
@@ -81,7 +88,7 @@ void setup() {
   display.display();
 
   // for ESP32S3 Sense
-  delay(3000); // ESP32S3 Senseのブート待ち（カメラ+モデルロード完了を待つ）
+  delay(5000); // ESP32S3 Senseのブート待ち（カメラ+モデルロード完了を待つ）
 
   Serial.println("Connecting to ESP32S3 Sense...");
   display.println("Connecting to ESP32S3 Sense...");
@@ -148,34 +155,8 @@ int detectGesture(float &outScore) {
 
 void loop() {
   int ret = AI.invoke(1, false, false); // 1回推論リクエスト→結果待ち
-  Serial.print("invoke ret=");
-  Serial.println(ret);
   
-  if (ret) {
-    Serial.print("boxes=");
-    Serial.print(AI.boxes().size());
-    Serial.print(" classes=");
-    Serial.print(AI.classes().size());
-    Serial.print(" perf(infer)=");
-    Serial.println(AI.perf().inference);
-
-    for (int i = 0; i < AI.classes().size(); i++) {
-      Serial.print("class[");
-      Serial.print(i);
-      Serial.print("] target=");
-      Serial.print(AI.classes()[i].target);
-      Serial.print(" score=");
-      Serial.println(AI.classes()[i].score);
-    }
-    for (int i = 0; i < AI.boxes().size(); i++) {
-      Serial.print("box[");
-      Serial.print(i);
-      Serial.print("] target=");
-      Serial.print(AI.boxes()[i].target);
-      Serial.print(" score=");
-      Serial.println(AI.boxes()[i].score);
-    }
-
+  if (ret) {    
     float score;
     int gesture = detectGesture(score);
 
@@ -187,16 +168,30 @@ void loop() {
     }
 
     if (stableCount >= DEBOUNCE_COUNT) {
+      const char* currentAction = "STOP";
+
       switch (gesture) {
-        case GESTURE_PAPER:   stopCar();   break;
-        case GESTURE_SCISSOR: goForward(); break;
-        case GESTURE_ROCK:    turnRight(); break;
-        default:              stopCar();   break;
+        case GESTURE_PAPER:
+          stopCar();
+          currentAction = "STOP";
+          break;
+        case GESTURE_SCISSOR:
+          goForward();
+          currentAction = "FORWARD";
+          break;
+        case GESTURE_ROCK:
+          turnRight();
+          currentAction = "RIGHT";
+          break;
+        default:
+          stopCar();
+          currentAction = "STOP";
+          break;
       }
 
-      // ★確定した時だけ表示更新(毎フレーム更新しない)
+      // ジェスチャーが変わったタイミングだけ画面更新（I2C通信負荷を軽減）
       if (gesture != displayedGesture) {
-        showDebug("Running", gesture, score);
+        showDebug(currentAction, gesture, score);
         displayedGesture = gesture;
       }
     }
